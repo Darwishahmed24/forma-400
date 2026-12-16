@@ -1,0 +1,68 @@
+# Deploy FORMA 400 su GitHub Pages — API key iniettata dal Secret, mai nel repository.
+#
+# Come funziona: il workflow genera al volo "firebase-config.js" contenente la
+# Firebase API key (dal Secret FIREBASE_API_KEY) subito prima della pubblicazione.
+# Il file NON esiste nel repository e l'app lo carica prima di main.js.
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Genera firebase-config.js dal Secret
+        env:
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+        run: |
+          if [ -z "$FIREBASE_API_KEY" ]; then
+            echo "::error::Secret FIREBASE_API_KEY non impostato. Aggiungilo in Settings > Secrets and variables > Actions > Repository secrets."
+            exit 1
+          fi
+          cat > firebase-config.js <<EOF
+          // Generato automaticamente dal workflow di deploy: NON committare questo file.
+          window.FORMA_FIREBASE_CONFIG = { apiKey: "${FIREBASE_API_KEY}" };
+          EOF
+          echo "firebase-config.js generato."
+
+      - name: Controllo anti-regressione (nessuna chiave hardcoded nel sorgente)
+        run: |
+          if grep -rn "AIzaSy" --include="*.html" --include="*.js" --exclude="firebase-config.js" .; then
+            echo "::error::Trovata una chiave API hardcoded nel sorgente. Rimuoverla e usare il Secret FIREBASE_API_KEY."
+            exit 1
+          fi
+          echo "OK: nessuna chiave API nel codice committato."
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: '.'
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
